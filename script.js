@@ -416,21 +416,41 @@ function closeSuccessModal() {
 // ==================== CALLING & INDIVIDUAL ACTIONS ====================
 async function callContact(phone, name) {
     const session = await window.sosAuth.getSession();
-    if (!session) return;
+
+    if (!session) {
+        alert("Please login first.");
+        return;
+    }
+
+    if (!window.sosCall || typeof window.sosCall.makeCall !== "function") {
+        alert("Calling service is not loaded. Please check index.html.");
+        return;
+    }
+
     try {
         await window.sosCall.makeCall(session.email, name, phone);
     } catch (err) {
-        alert(err.message);
+        alert(err.message || "Unable to make call.");
     }
 }
 
 async function callHelpline(number, name) {
     const session = await window.sosAuth.getSession();
-    if (!session) return;
+
+    if (!session) {
+        alert("Please login first.");
+        return;
+    }
+
+    if (!window.sosCall || typeof window.sosCall.makeCall !== "function") {
+        alert("Calling service is not loaded. Please check index.html.");
+        return;
+    }
+
     try {
         await window.sosCall.makeCall(session.email, name, number);
     } catch (err) {
-        alert(err.message);
+        alert(err.message || "Unable to make call.");
     }
 }
 
