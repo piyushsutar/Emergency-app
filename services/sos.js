@@ -2,29 +2,47 @@
     "use strict";
 
     let countdownTimer = null;
-    let cancelled = false;
+    let onCancelCallback = null;
+    let countdownActive = false;
+
+    function finishCancel() {
+        if (countdownTimer) {
+            clearInterval(countdownTimer);
+            countdownTimer = null;
+        }
+
+        if (!countdownActive) return;
+
+        countdownActive = false;
+
+        const callback = onCancelCallback;
+        onCancelCallback = null;
+
+        if (typeof callback === "function") {
+            callback();
+        }
+    }
 
     window.sosEngine = {
 
         triggerSosCountdown(onTick, onComplete, onCancel) {
-            let remaining = 5;
-            cancelled = false;
-
+            // Stop any previous countdown
             if (countdownTimer) {
                 clearInterval(countdownTimer);
+                countdownTimer = null;
             }
+
+            countdownActive = true;
+            onCancelCallback = onCancel;
+
+            let remaining = 5;
 
             if (typeof onTick === "function") {
                 onTick(remaining);
             }
 
             countdownTimer = setInterval(async () => {
-                if (cancelled) {
-                    clearInterval(countdownTimer);
-                    countdownTimer = null;
-                    if (typeof onCancel === "function") onCancel();
-                    return;
-                }
+                if (!countdownActive) return;
 
                 remaining--;
 
@@ -35,6 +53,8 @@
                 if (remaining <= 0) {
                     clearInterval(countdownTimer);
                     countdownTimer = null;
+                    countdownActive = false;
+                    onCancelCallback = null;
 
                     try {
                         const result = await this.activateSos();
@@ -42,7 +62,10 @@
                         if (typeof onComplete === "function") {
                             onComplete(result);
                         }
+
                     } catch (error) {
+                        console.error("SOS Activation Error:", error);
+
                         if (typeof onComplete === "function") {
                             onComplete({
                                 success: false,
@@ -51,18 +74,21 @@
                         }
                     }
                 }
+
             }, 1000);
 
             return true;
         },
 
-        cancelSosCountdown() {
-            if (countdownTimer) {
-                clearInterval(countdownTimer);
-                countdownTimer = null;
-            }
+        // Cancel countdown
+        cancelSos() {
+            finishCancel();
+            return true;
+        },
 
-            cancelled = true;
+        // Backward compatibility
+        cancelSosCountdown() {
+            return this.cancelSos();
         },
 
         async activateSos() {
@@ -74,17 +100,27 @@
 
             const email = session.email;
 
-            // Get saved emergency contacts
+            // Get all saved contacts
             const contacts = await window.sosDB.getContacts(email);
 
-            if (!contacts || contacts.length === 0) {
-                throw new Error("Please add emergency contacts first.");
+            if (!Array.isArray(contacts) || contacts.length === 0) {
+                throw new Error(
+                    "Please add emergency contacts first."
+                );
             }
 
-            // Get current GPS location
-            const location = await window.sosLocation.getCurrentLocation();
+            // Get GPS location
+            let location = null;
 
-            let message = "EMERGENCY SOS! I need help.";
+            try {
+                location =
+                    await window.sosLocation.getCurrentLocation(true);
+            } catch (error) {
+                console.warn("GPS unavailable:", error);
+            }
+
+            let message = "🚨 EMERGENCY SOS ALERT 🚨\n";
+            message += "I need emergency help immediately.";
 
             if (location && location.success) {
                 message += "\nMy Location: " + location.mapsUrl;
@@ -92,19 +128,21 @@
                 message += "\nGPS location is currently unavailable.";
             }
 
-            // Prepare emergency SMS for first saved contact.
-            // SMS app opens; user must press Send.
-            let smsResult = null;
+            // Prepare SMS links for ALL contacts
+            let smsResults = [];
 
-            try {
-                if (window.sosSMS) {
-                    smsResult = await window.sosSMS.sendSMS(
-                        contacts[0].phone,
-                        message
-                    );
-                }
-            } catch (error) {
-                console.error("SMS error:", error);
+            const smsService = window.sosSms || window.sosSMS;
+
+            if (smsService &&
+                typeof smsService.sendToContacts === "function") {
+
+                smsResults = await smsService.sendToContacts(
+                    contacts,
+                    message
+                );
+
+            } else {
+                console.error("SMS service is not available.");
             }
 
             // Save SOS history
@@ -116,7 +154,8 @@
                     phone: contact.phone
                 })),
                 message: message,
-                status: "activated"
+                status: "activated",
+                smsPrepared: smsResults.length
             };
 
             await window.sosDB.saveSosHistory(email, event);
@@ -124,7 +163,14 @@
             return {
                 success: true,
                 event: event,
-                smsOpened: !!smsResult
+                smsResults: smsResults,
+                smsPrepared: smsResults.filter(
+                    item => item.success
+                ).length,
+                smsDelivered: 0,
+                message:
+                    "SOS activated. SMS links prepared. " +
+                    "Messages are not sent automatically."
             };
         }
     };
